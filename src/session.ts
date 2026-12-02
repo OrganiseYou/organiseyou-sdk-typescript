@@ -1,4 +1,12 @@
 import { OrganiseYouError, signedOutError } from './error.js';
+import {
+  callbackCode,
+  isUnauthenticated,
+  oauthToken,
+  readAccessToken,
+  type OAuthAuthorization,
+  type RestAuthorization,
+} from './oauth.js';
 import { type SessionUser, StoredSession, type TokenStore } from './store.js';
 import type { SendOptions, Transport } from './transport.js';
 
@@ -15,7 +23,7 @@ export type SessionListener = (state: SessionState) => void;
 const REFRESH_MARGIN_MS = 60_000;
 
 /** What a call to a `/rest/*` path needs. The access token is added here. */
-export type AuthorizedRequest = Omit<SendOptions, 'accessToken'>;
+export type AuthorizedRequest = Omit<SendOptions, 'accessToken' | 'atOrigin'>;
 
 /** The session of one client, as `oy.session` shows it. */
 export class Session {
@@ -63,6 +71,7 @@ export class Session {
 export class SessionEngine {
   readonly #transport: Transport;
   readonly #store: TokenStore;
+  readonly #authorization: RestAuthorization | undefined;
   readonly #listeners = new Set<SessionListener>();
   #state: SessionState = Object.freeze({ status: 'signedOut', reason: 'none' });
   #session: StoredSession | undefined;
@@ -70,9 +79,10 @@ export class SessionEngine {
   /** Counts the changes of who is signed in, so an old refresh cannot bring a session back. */
   #generation = 0;
 
-  constructor(transport: Transport, store: TokenStore) {
+  constructor(transport: Transport, store: TokenStore, authorization?: RestAuthorization) {
     this.#transport = transport;
     this.#store = store;
+    this.#authorization = authorization;
   }
 
   get state(): SessionState {
@@ -87,7 +97,7 @@ export class SessionEngine {
   }
 
   async restore(): Promise<void> {
-    if (this.#session !== undefined) return;
+    if (this.#session !== undefined || this.#authorization !== undefined) return;
     let stored: StoredSession | null;
     try {
       stored = await this.#store.load();
@@ -108,6 +118,7 @@ export class SessionEngine {
     credentials: { identifier: string; password: string },
     signal?: AbortSignal,
   ): Promise<void> {
+    this.#assertUserSession();
     const startedAt = Date.now();
     const answer = await this.#transport.send({
       method: 'POST',
@@ -115,7 +126,54 @@ export class SessionEngine {
       body: { identifier: credentials.identifier, password: credentials.password },
       signal,
     });
-    const session = sessionFromAnswer(answer, startedAt);
+    await this.#saveSignIn(sessionFromAnswer(answer, startedAt));
+  }
+
+  async completeOAuth(
+    callbackUrl: string,
+    authorization: OAuthAuthorization,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.#assertUserSession();
+    const code = callbackCode(callbackUrl, authorization);
+    const startedAt = Date.now();
+    const answer = await oauthToken(
+      this.#transport,
+      {
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: authorization.redirectUri,
+        client_id: authorization.clientId,
+        code_verifier: authorization.codeVerifier,
+      },
+      signal,
+    );
+    const oauthClientId = authorization.clientId;
+    const tokens = sessionTokensFromAnswer(answer, startedAt);
+    try {
+      const me = await this.#transport.send({
+        method: 'GET',
+        path: '/rest/me',
+        accessToken: tokens.accessToken,
+        signal,
+      });
+      const user = userFrom((me as { user?: unknown } | null)?.user);
+      await this.#saveSignIn(new StoredSession({ ...tokens, user, oauthClientId }));
+    } catch (error) {
+      await this.#revokeOAuth(oauthClientId, tokens.refreshToken, signal).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  #assertUserSession(): void {
+    if (this.#authorization !== undefined) {
+      throw new TypeError(
+        'This client is configured with a REST credential. Use a separate client to sign in.',
+      );
+    }
+  }
+
+  async #saveSignIn(session: StoredSession): Promise<void> {
     try {
       await this.#store.save(session);
     } catch {
@@ -131,6 +189,7 @@ export class SessionEngine {
    * revoke call fails.
    */
   async signOut(signal?: AbortSignal): Promise<void> {
+    if (this.#authorization !== undefined) return;
     if (this.#refreshing !== undefined) {
       // The refresh token in flight is spent when it lands: revoke the one that follows
       await this.#refreshing.catch(() => undefined);
@@ -138,12 +197,17 @@ export class SessionEngine {
     const session = this.#session;
     if (session !== undefined) {
       try {
-        await this.#transport.send({
-          method: 'POST',
-          path: '/auth/revoke',
-          body: { token: session.refreshToken },
-          signal,
-        });
+        const { refreshToken, oauthClientId } = session;
+        if (oauthClientId === undefined) {
+          await this.#transport.send({
+            method: 'POST',
+            path: '/auth/revoke',
+            body: { token: refreshToken },
+            signal,
+          });
+        } else {
+          await this.#revokeOAuth(oauthClientId, refreshToken, signal);
+        }
       } catch {
         // The app must never stay signed in because the network failed
       }
@@ -160,11 +224,22 @@ export class SessionEngine {
     if (!cleared) throw storageError('clear');
   }
 
+  #revokeOAuth(clientId: string, token: string, signal?: AbortSignal): Promise<unknown> {
+    return this.#transport.send({
+      method: 'POST',
+      path: '/oauth/revoke',
+      atOrigin: true,
+      body: new URLSearchParams({ client_id: clientId, token }),
+      signal,
+    });
+  }
+
   /**
    * Sends a call that needs the session: renews the access token first when it ends within a minute, and once more
    * after a `401 unauthenticated`. At most one refresh runs, however many calls need it.
    */
   async authorized(request: AuthorizedRequest): Promise<unknown> {
+    if (this.#authorization !== undefined) return this.#authorization.send(request);
     const session = await this.#fresh();
     const sent = session.accessToken;
     try {
@@ -210,13 +285,13 @@ export class SessionEngine {
     let answer: unknown;
     try {
       // The refresh token is sent here and nowhere else, once
-      answer = await this.#transport.send({
-        method: 'POST',
-        path: '/auth/token',
-        body: { grant_type: 'refresh_token', refresh_token: current.refreshToken },
-      });
+      const body = { grant_type: 'refresh_token', refresh_token: current.refreshToken };
+      answer =
+        current.oauthClientId === undefined
+          ? await this.#transport.send({ method: 'POST', path: '/auth/token', body })
+          : await oauthToken(this.#transport, { ...body, client_id: current.oauthClientId });
     } catch (error) {
-      if (isRefusedRefresh(error)) {
+      if (isRefusedRefresh(error, current.oauthClientId !== undefined)) {
         // A refusal of an old session says nothing about the one that was signed in since
         if (generation !== this.#generation) return;
         await this.#end();
@@ -226,7 +301,7 @@ export class SessionEngine {
       throw error;
     }
 
-    const next = sessionFromAnswer(answer, startedAt, current.user);
+    const next = sessionFromAnswer(answer, startedAt, current.user, current.oauthClientId);
     // Signed in again while the refresh was on its way: the answer belongs to the old session and is dropped. The
     // calls that waited go on with the session that is there now, or fail signed out when there is none.
     if (generation !== this.#generation) return;
@@ -278,21 +353,13 @@ function sameState(a: SessionState, b: SessionState): boolean {
   return false;
 }
 
-function isUnauthenticated(error: unknown): boolean {
+function isRefusedRefresh(error: unknown, oauth: boolean): boolean {
   return (
     error instanceof OrganiseYouError &&
     error.kind === 'http' &&
-    error.status === 401 &&
-    error.code === 'unauthenticated'
-  );
-}
-
-function isRefusedRefresh(error: unknown): boolean {
-  return (
-    error instanceof OrganiseYouError &&
-    error.kind === 'http' &&
-    error.status === 401 &&
-    error.code === 'invalid_credentials'
+    (oauth
+      ? error.status === 400 && error.code === 'invalid_grant'
+      : error.status === 401 && error.code === 'invalid_credentials')
   );
 }
 
@@ -314,29 +381,32 @@ function sessionFromAnswer(
   answer: unknown,
   startedAt: number,
   fallbackUser?: SessionUser,
+  oauthClientId?: string,
 ): StoredSession {
   if (typeof answer !== 'object' || answer === null) throw notShaped();
-  const { access_token, refresh_token, expires_in, scope, user } = answer as Record<
-    string,
-    unknown
-  >;
-  if (typeof access_token !== 'string' || access_token === '') throw notShaped();
-  if (typeof refresh_token !== 'string' || refresh_token === '') throw notShaped();
-  if (typeof expires_in !== 'number' || !Number.isFinite(expires_in) || expires_in < 0)
-    throw notShaped();
-  let sessionUser = fallbackUser;
-  if (typeof user === 'object' && user !== null) {
-    const { id, name, email } = user as Record<string, unknown>;
-    if (typeof id !== 'string' || typeof name !== 'string' || typeof email !== 'string')
-      throw notShaped();
-    sessionUser = { id, name, email };
-  }
+  const { user } = answer as Record<string, unknown>;
+  const sessionUser = typeof user === 'object' && user !== null ? userFrom(user) : fallbackUser;
   if (sessionUser === undefined) throw notShaped();
   return new StoredSession({
-    accessToken: access_token,
-    expiresAt: new Date(startedAt + expires_in * 1000),
+    ...sessionTokensFromAnswer(answer, startedAt),
+    user: sessionUser,
+    ...(oauthClientId === undefined ? {} : { oauthClientId }),
+  });
+}
+
+function sessionTokensFromAnswer(answer: unknown, startedAt: number) {
+  const { refresh_token, scope } = (answer ?? {}) as Record<string, unknown>;
+  if (typeof refresh_token !== 'string' || refresh_token === '') throw notShaped();
+  return {
+    ...readAccessToken(answer, startedAt),
     refreshToken: refresh_token,
     scope: typeof scope === 'string' ? scope : '',
-    user: sessionUser,
-  });
+  };
+}
+
+function userFrom(user: unknown): SessionUser {
+  const { id, name, email } = (user ?? {}) as Record<string, unknown>;
+  if (typeof id !== 'string' || typeof name !== 'string' || typeof email !== 'string')
+    throw notShaped();
+  return { id, name, email };
 }

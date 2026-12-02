@@ -29,13 +29,19 @@ export function fakeFetch(handler: Handler): { fetch: FetchLike; calls: Recorded
       headers[name.toLowerCase()] = value;
     }
     const rawBody = typeof init.body === 'string' ? init.body : undefined;
+    const body =
+      rawBody === undefined
+        ? undefined
+        : headers['content-type'] === 'application/x-www-form-urlencoded'
+          ? Object.fromEntries(new URLSearchParams(rawBody))
+          : (JSON.parse(rawBody) as unknown);
     const call: RecordedCall = {
       url: input,
       path: input.startsWith(BASE_URL) ? input.slice(BASE_URL.length) : input,
       method: init.method ?? 'GET',
       headers,
       rawBody,
-      body: rawBody === undefined ? undefined : (JSON.parse(rawBody) as unknown),
+      body,
       init,
     };
     calls.push(call);

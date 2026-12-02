@@ -1,4 +1,5 @@
 import { OrganiseYouError } from './error.js';
+import { startOAuth, type OAuthAuthorization, type OAuthOptions } from './oauth.js';
 import type { SessionEngine } from './session.js';
 import type { Transport } from './transport.js';
 
@@ -28,11 +29,13 @@ export interface Me {
 export class Auth {
   readonly #engine: SessionEngine;
   readonly #transport: Transport;
+  readonly #baseUrl: string;
 
   /** Made by `OrganiseYou`; not for apps. */
-  constructor(engine: SessionEngine, transport: Transport) {
+  constructor(engine: SessionEngine, transport: Transport, baseUrl: string) {
     this.#engine = engine;
     this.#transport = transport;
+    this.#baseUrl = baseUrl;
   }
 
   /**
@@ -44,6 +47,20 @@ export class Auth {
     options: RequestOptions = {},
   ): Promise<void> {
     return this.#engine.signIn(credentials, options.signal);
+  }
+
+  /** Builds the authorization URL and the PKCE transaction to keep until the app receives its redirect. */
+  startOAuth(options: OAuthOptions): Promise<OAuthAuthorization> {
+    return startOAuth(this.#baseUrl, options);
+  }
+
+  /** Verifies the redirect and state, exchanges its code, and installs the user's session. */
+  completeOAuth(
+    callbackUrl: string,
+    authorization: OAuthAuthorization,
+    options: RequestOptions = {},
+  ): Promise<void> {
+    return this.#engine.completeOAuth(callbackUrl, authorization, options.signal);
   }
 
   /**

@@ -91,8 +91,12 @@ describe('the manifest check of the conformance copy (the CI job)', () => {
 
   describe('the sync script', () => {
     let checkout: string;
+    let set: number;
 
     beforeEach(async () => {
+      const { manifest } = await verifyFolder(copy);
+      if (manifest === undefined) throw new Error('The local conformance set has no manifest.');
+      set = manifest.set;
       // A stand-in for a checkout of the application: `sdk/conformance` holding a valid set
       checkout = join(work, 'application');
       await mkdir(join(checkout, 'sdk'), { recursive: true });
@@ -105,14 +109,14 @@ describe('the manifest check of the conformance copy (the CI job)', () => {
       await writeFile(join(copy, 'old.json'), '{}');
 
       const result = await syncFrom(checkout, copy);
-      expect(result).toMatchObject({ set: 1, previousSet: undefined });
+      expect(result).toMatchObject({ set, previousSet: undefined });
       expect((await verifyFolder(copy)).problems).toEqual([]);
       await expect(readFile(join(copy, 'old.json'))).rejects.toThrow();
     });
 
     it('knows the set number it replaces', async () => {
       const result = await syncFrom(checkout, copy);
-      expect(result.previousSet).toBe(1);
+      expect(result.previousSet).toBe(set);
     });
 
     it('refuses a source that does not match its own manifest, and leaves the copy alone', async () => {

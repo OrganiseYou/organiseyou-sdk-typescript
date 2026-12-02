@@ -12,6 +12,8 @@ export interface StoredSessionInit {
   refreshToken: string;
   scope: string;
   user: SessionUser;
+  /** The public OAuth client for this session, when it was started with an authorization code. */
+  oauthClientId?: string;
 }
 
 const HIDDEN = '<hidden>';
@@ -25,6 +27,7 @@ export class StoredSession {
   readonly #accessToken: string;
   readonly #expiresAt: number;
   readonly #refreshToken: string;
+  readonly #oauthClientId: string | undefined;
   readonly scope: string;
   readonly user: SessionUser;
 
@@ -34,6 +37,7 @@ export class StoredSession {
     this.#refreshToken = init.refreshToken;
     this.scope = init.scope;
     this.user = Object.freeze({ id: init.user.id, name: init.user.name, email: init.user.email });
+    this.#oauthClientId = init.oauthClientId;
   }
 
   get accessToken(): string {
@@ -47,6 +51,10 @@ export class StoredSession {
 
   get refreshToken(): string {
     return this.#refreshToken;
+  }
+
+  get oauthClientId(): string | undefined {
+    return this.#oauthClientId;
   }
 
   toJSON(): Record<string, unknown> {
@@ -149,6 +157,7 @@ export class SessionStorageTokenStore implements TokenStore {
           refreshToken: session.refreshToken,
           scope: session.scope,
           user: session.user,
+          oauthClientId: session.oauthClientId,
         }),
       );
       this.#memory = session;
@@ -163,9 +172,7 @@ export class SessionStorageTokenStore implements TokenStore {
   }
 }
 
-function parseKept(
-  raw: string,
-): { refreshToken: string; scope: string; user: SessionUser } | undefined {
+function parseKept(raw: string): Omit<StoredSessionInit, 'accessToken' | 'expiresAt'> | undefined {
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -173,12 +180,19 @@ function parseKept(
     return undefined;
   }
   if (typeof value !== 'object' || value === null) return undefined;
-  const { refreshToken, scope, user } = value as Record<string, unknown>;
+  const { refreshToken, scope, user, oauthClientId } = value as Record<string, unknown>;
   if (typeof refreshToken !== 'string' || refreshToken === '' || typeof scope !== 'string')
+    return undefined;
+  if (oauthClientId !== undefined && (typeof oauthClientId !== 'string' || oauthClientId === ''))
     return undefined;
   if (typeof user !== 'object' || user === null) return undefined;
   const { id, name, email } = user as Record<string, unknown>;
   if (typeof id !== 'string' || typeof name !== 'string' || typeof email !== 'string')
     return undefined;
-  return { refreshToken, scope, user: { id, name, email } };
+  return {
+    refreshToken,
+    scope,
+    user: { id, name, email },
+    ...(oauthClientId === undefined ? {} : { oauthClientId }),
+  };
 }

@@ -1,16 +1,24 @@
 export type { Auth, Me, RequestOptions, StatusResult } from './auth.js';
-export { OrganiseYou, type OrganiseYouOptions } from './client.js';
+export { OrganiseYou, type OpenApiDocument, type OrganiseYouOptions } from './client.js';
 export type { FetchLike } from './config.js';
+export type { Dashboard, DashboardColumn, Dashboards } from './dashboards.js';
 export {
   OrganiseYouError,
   type ErrorKind,
   type OrganiseYouErrorInit,
   type RateLimit,
 } from './error.js';
+export type { OAuthAuthorization, OAuthOptions, RestCredentials, RestScope } from './oauth.js';
 export type {
   AllOptions,
+  DailyLimitNotice,
+  FilterOperators,
+  FilterValue,
+  ListFilter,
+  ListMeta,
   ListOptions,
   Page,
+  PageLinks,
   RecordData,
   RecordValues,
   Records,

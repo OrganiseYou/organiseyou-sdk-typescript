@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { FilterOperators } from '../records.js';
 
 /** What the generator needs from an OpenAPI 3.0 document of the REST API of one organization. */
 export interface Model {
@@ -26,6 +27,17 @@ export interface EndpointModel {
   record: string | undefined;
   input: string | undefined;
   updateInput: string | undefined;
+  query: ListQueryModel | undefined;
+}
+
+export interface ListQueryModel {
+  filters: {
+    field: string;
+    operators: (keyof FilterOperators)[];
+    valueType: 'number' | 'boolean' | 'string' | undefined;
+  }[];
+  sort: string[];
+  includes: { field: string; endpoints: string[] }[];
 }
 
 export interface ObjectModel {
@@ -50,6 +62,19 @@ type Operation = 'list' | 'get' | 'create' | 'update' | 'delete';
 
 const RECORD_PATH = /^\/rest\/([^/]+)\/(records|record|record\/\{[^/{}]+\})$/;
 const SCHEMA_REF = /^#\/components\/schemas\/(.+)$/;
+const FILTER_OPERATORS: readonly (keyof FilterOperators)[] = [
+  'eq',
+  'ne',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'contains',
+  'in',
+  'not_in',
+  'null',
+  'not_null',
+];
 
 /** The error of a document the generator cannot use at all. */
 export class DocumentError extends Error {
@@ -168,6 +193,7 @@ class Reader {
         input: operations.create === undefined ? undefined : this.#requestSchema(operations.create),
         updateInput:
           operations.update === undefined ? undefined : this.#requestSchema(operations.update),
+        query: operations.list === undefined ? undefined : this.#listQuery(operations.list),
       });
     }
     return endpoints;
@@ -204,9 +230,48 @@ class Reader {
       const data =
         isObject(list) && isObject(list['properties']) ? list['properties']['data'] : undefined;
       const items = isObject(data) ? data['items'] : undefined;
+      if (isObject(items) && Array.isArray(items['allOf'])) {
+        return items['allOf']
+          .map((part) => this.#schemaName(part))
+          .find((name) => name !== undefined);
+      }
       return this.#schemaName(items);
     }
     return undefined;
+  }
+
+  #listQuery(operation: Json): ListQueryModel | undefined {
+    const raw = operation['parameters'];
+    if (!Array.isArray(raw)) return undefined;
+    const parameters = raw.map((entry) => this.#resolve(entry)).filter(isObject);
+    const filter = parameters.find((parameter) => parameter['name'] === 'filter');
+    const fields = filter?.['x-organiseyou-filter-operators'];
+    const sort = parameters.find((parameter) => parameter['name'] === 'sort')?.[
+      'x-organiseyou-sortable'
+    ];
+    const includes = parameters.find((parameter) => parameter['name'] === 'include')?.[
+      'x-organiseyou-includes'
+    ];
+    const sync = parameters.some((parameter) => parameter['name'] === 'updated_since');
+    if (!sync && fields === undefined && sort === undefined && includes === undefined)
+      return undefined;
+
+    return {
+      filters: Object.entries(isObject(fields) ? fields : {})
+        .sort(([a], [b]) => compare(a, b))
+        .map(([field, names]) => ({
+          field,
+          operators: FILTER_OPERATORS.filter((name) => strings(names).includes(name)),
+          valueType: filterValueType(filter?.['schema'], field),
+        })),
+      sort: strings(sort).sort(compare),
+      includes: Object.entries(isObject(includes) ? includes : {})
+        .sort(([a], [b]) => compare(a, b))
+        .map(([field, targets]) => ({
+          field,
+          endpoints: strings(targets).sort(compare),
+        })),
+    };
   }
 
   #requestSchema(operation: Json): string | undefined {
@@ -316,6 +381,30 @@ class Reader {
         return 'JsonValue';
     }
   }
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
+}
+
+function filterValueType(
+  schema: unknown,
+  field: string,
+): ListQueryModel['filters'][number]['valueType'] {
+  const fields = isObject(schema) ? schema['properties'] : undefined;
+  const condition = isObject(fields) ? fields[field] : undefined;
+  const operators = isObject(condition) ? condition['properties'] : undefined;
+  if (!isObject(operators)) return undefined;
+  for (const operator of ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains']) {
+    const value = operators[operator];
+    if (!isObject(value)) continue;
+    const type = value['type'];
+    if (type === 'integer' || type === 'number') return 'number';
+    if (type === 'boolean' || type === 'string') return type;
+  }
+  return undefined;
 }
 
 function operationOf(

@@ -220,6 +220,12 @@ describe('SDK-10 paging', () => {
       page: 1,
       perPage: 2,
       hasNext: true,
+      links: {
+        first: `${BASE_URL}/rest/todos/records?page=1`,
+        last: `${BASE_URL}/rest/todos/records?page=9`,
+        previous: null,
+        next: `${BASE_URL}/rest/todos/records?page=2`,
+      },
     });
     const last = await todos.list({ page: 3, perPage: 2 });
     expect(last.items).toEqual([record(5)]);
@@ -311,6 +317,140 @@ describe('SDK-10 paging', () => {
     for (let i = 0; i < 4; i++) {
       expect((await failure(oy.records('todos').list())).kind).toBe('decoding');
     }
+  });
+});
+
+describe('REST list queries and changes', () => {
+  it('encodes endpoint aliases and repeated membership values on every page, without adding them to request logs', async () => {
+    const fake = makeServer();
+    const { listCalls } = serveList(fake, 3);
+    const logged: RequestInfo[] = [];
+    const oy = await signedIn(fake, { onRequest: (info) => logged.push(info) });
+    const records = await collect(
+      oy.records('todos').all({
+        perPage: 2,
+        filter: {
+          active: false,
+          'due date': { gte: '2026-01-01', lt: '2027-01-01' },
+          status: { in: ['ready, now', 'R&D + shipping'] },
+          assignee: { not_null: true },
+        },
+        sort: ['-due date', 'title'],
+        include: ['project:app-projects', 'owner'],
+      }),
+    );
+
+    expect(records).toHaveLength(3);
+    expect(listCalls().map((call) => [...new URL(call.url).searchParams.entries()])).toEqual(
+      [1, 2].map((page) => [
+        ['page', String(page)],
+        ['perPage', '2'],
+        ['filter[active]', 'false'],
+        ['filter[due date][gte]', '2026-01-01'],
+        ['filter[due date][lt]', '2027-01-01'],
+        ['filter[status][in][]', 'ready, now'],
+        ['filter[status][in][]', 'R&D + shipping'],
+        ['filter[assignee][not_null]', 'true'],
+        ['sort', '-due date,title'],
+        ['include', 'project:app-projects,owner'],
+      ]),
+    );
+    expect(logged.slice(1).map((info) => info.path)).toEqual([
+      '/rest/todos/records?page=1&perPage=2',
+      '/rest/todos/records?page=2&perPage=2',
+    ]);
+  });
+
+  it('continues a sync through deletion-only pages and keeps the configured endpoint and query', async () => {
+    const fake = makeServer();
+    const checkpoint = '2026-12-01T10:00:00+01:00';
+    const cursor = 'keep+this/opaque=';
+    fake.restOverride = (call) => {
+      const { page } = pageOf(call);
+      return json({
+        data: page === 1 ? [{ ...record(1), _included: { owner: { id: 'user' } } }] : [],
+        pagination: {
+          total: 1,
+          page,
+          perPage: 1,
+          links: {
+            next:
+              page === 3
+                ? null
+                : `https://other.example.test/other?page=${page + 1}&cursor=${encodeURIComponent(cursor)}&include=ignored`,
+          },
+        },
+        meta: {
+          changes_until: checkpoint,
+          deleted: [`deleted-${page}`],
+          deleted_total: 3,
+          included: {
+            owner: {
+              daily_limit: { message: 'Daily limit', limit: 1, returned: 1, retry_after: 90 },
+            },
+          },
+        },
+      });
+    };
+    const oy = await signedIn(fake);
+    const todos = oy.records('todos');
+    const pages = [];
+    for await (const page of todos.pages({
+      updatedSince: checkpoint,
+      perPage: 1,
+      include: 'owner',
+    })) {
+      pages.push(page);
+    }
+
+    expect(pages.map((page) => page.hasNext)).toEqual([true, true, false]);
+    expect(pages.map((page) => page.meta?.deleted)).toEqual([
+      ['deleted-1'],
+      ['deleted-2'],
+      ['deleted-3'],
+    ]);
+    expect(pages[0]?.items[0]?.['_included']).toEqual({ owner: { id: 'user' } });
+    expect(pages[2]?.meta?.changes_until).toBe(checkpoint);
+    expect(pages[0]?.meta?.included?.['owner']?.daily_limit?.retry_after).toBe(90);
+    for (const [index, call] of fake.restCalls().entries()) {
+      const url = new URL(call.url);
+      expect(url.origin).toBe(new URL(BASE_URL).origin);
+      expect(url.pathname).toBe('/api/acme/rest/todos/records');
+      expect(url.searchParams.get('cursor')).toBe(index === 0 ? null : cursor);
+      expect(url.searchParams.get('include')).toBe('owner');
+      expect(url.searchParams.get('updated_since')).toBe(checkpoint);
+    }
+    expect(
+      await todos.list({ updatedSince: checkpoint, page: 2, perPage: 1, cursor }),
+    ).toMatchObject({
+      items: [],
+      hasNext: true,
+      nextCursor: cursor,
+    });
+  });
+
+  it('refuses a sync page that advertises another page without a cursor and preserves query errors', async () => {
+    const fake = makeServer();
+    fake.restOverride = () => listAnswer([], 0);
+    const todos = (await signedIn(fake)).records('todos');
+    await expect(todos.list({ updatedSince: '2026-12-01T00:00:00Z' })).rejects.toMatchObject({
+      kind: 'decoding',
+      message: 'The sync page has no valid continuation.',
+    });
+    fake.restOverride = () =>
+      json(
+        {
+          error: 'unknown_field',
+          message: 'No such field.',
+          errors: { 'filter[wrong]': ['No such field.'] },
+        },
+        400,
+      );
+    await expect(todos.list({ filter: { wrong: 'value' } })).rejects.toMatchObject({
+      status: 400,
+      code: 'unknown_field',
+      fieldErrors: { 'filter[wrong]': ['No such field.'] },
+    });
   });
 });
 
