@@ -51,12 +51,13 @@ redirect.
 
 Other options of `new OrganiseYou({ ... })`:
 
-| Option       | What it does                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------- |
-| `fetch`      | A replacement for the platform's `fetch`, for tests or a proxy.                                   |
-| `timeoutMs`  | The longest a call may take. Defaults to 30 000.                                                  |
-| `onRequest`  | Called after every request with `{ method, path, status, durationMs }`. Never a header or a body. |
-| `tokenStore` | Where the session is kept. Defaults to memory.                                                    |
+| Option        | What it does                                                                                                                             |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `fetch`       | A replacement for the platform's `fetch`, for tests or a proxy.                                                                          |
+| `timeoutMs`   | The longest a call may take. Defaults to 30 000.                                                                                         |
+| `onRequest`   | Called after every request with `{ method, path, status, durationMs }`. The path includes only page number and page size from the query. |
+| `tokenStore`  | Where the session is kept. Defaults to memory.                                                                                           |
+| `credentials` | Authorizes REST requests with an API key, bearer token, or OAuth client credentials.                                                     |
 
 ## Sign in, sign out, register, reset a password
 
@@ -75,6 +76,49 @@ A reset link ends in `#token=<key>`. Read the key on your reset page, then take 
 const token = oy.auth.resetTokenFrom(window.location.href); // undefined when the link has no token
 history.replaceState(null, '', window.location.pathname);
 ```
+
+### OAuth sign-in
+
+Use the client ID and redirect URI of a registered public client. The SDK generates the PKCE challenge and verifies the callback state.
+
+```ts
+// Before redirecting
+const flow = await oy.auth.startOAuth({
+  clientId,
+  redirectUri: 'https://app.example.test/oauth/callback',
+  scopes: ['rest:read', 'rest:write'],
+});
+sessionStorage.setItem('oy.oauth', JSON.stringify(flow));
+window.location.assign(flow.url);
+
+// On the callback page, using the same organization's SDK client
+const saved = sessionStorage.getItem('oy.oauth');
+if (saved !== null) {
+  sessionStorage.removeItem('oy.oauth');
+  await oy.auth.completeOAuth(window.location.href, JSON.parse(saved));
+  history.replaceState(null, '', window.location.pathname);
+}
+```
+
+The resulting user session uses the normal token store, automatic refresh, and `auth.signOut()`.
+
+### API keys and machine credentials
+
+```ts
+const oy = new OrganiseYou({
+  baseUrl,
+  credentials: { kind: 'apiKey', apiKey },
+});
+
+const machine = new OrganiseYou({
+  baseUrl,
+  credentials: { kind: 'clientCredentials', clientId, clientSecret },
+});
+```
+
+Use API keys and client secrets in server-side code. The machine client exchanges its credentials for a bearer token
+and replaces it when needed. To use a supplied token, pass `{ kind: 'bearer', accessToken }`. These clients authorize
+requests independently of `oy.session`.
 
 ## The session
 
@@ -118,7 +162,8 @@ own store if the session must survive a restart.
 
 To write your own, implement `TokenStore` (`load()`, `save(session)`, `clear()`, all async). A `StoredSession` hides
 its tokens when printed or turned into JSON; read `session.accessToken`, `session.refreshToken`, `session.expiresAt`,
-`session.scope` and `session.user` to persist it, and build one again with `new StoredSession({ ... })`. A store that
+`session.scope`, `session.user`, and the optional `session.oauthClientId` to persist it, and build one again with
+`new StoredSession({ ... })`. A store that
 throws becomes an `OrganiseYouError` of kind `storage`.
 
 ## Errors
@@ -159,10 +204,59 @@ await todos.update(id, { done: true }); // PUT: only the keys you send change; n
 await todos.delete(id);
 ```
 
-A record is a `RecordData`: the fields of the answer, and its `id`. `hasNext` is `page * perPage < total`. `all()` reads
-page after page until it has `total` records, a page comes back empty, or it has read one page past the last page the
-latest `total` allows. A list that changes while it is read may skip or repeat a record. The links in a list answer are
-never followed: pages are asked for by number.
+A record is a `RecordData` with the fields of the answer and its `id`. For an ordinary list, `hasNext` is
+`page * perPage < total`. `all()` reads until it has `total` records, receives an empty page, or reads one page
+past the last page the latest `total` allows. A list that changes during page-number pagination may skip or repeat
+a record. Use `pages()` to read whole pages with their metadata.
+
+### Filter, sort, and include linked records
+
+```ts
+const page = await todos.list({
+  filter: {
+    done: false,
+    title: { contains: 'milk' },
+    'due date': { gte: '2026-03-01', lt: '2026-04-01' },
+    status: { in: ['ready, now', 'queued'] },
+  },
+  sort: ['-due date', 'title'],
+  include: ['project:app-projects'],
+  perPage: 25,
+});
+```
+
+Use aliases from the endpoint. Filters combine with AND. A scalar is shorthand for `eq`, and `null` and
+`not_null` take `true`. Arrays for `in` and `not_in` preserve commas inside a value. The server allows up to 10
+conditions, three sort fields, and five one-level includes. Sort and include accept a comma-separated string or
+an array. Included records appear on each item under `_included`. Use the same options with `all()` or `pages()`.
+
+### Incremental sync
+
+Load the full list and save the last page's `meta.changes_until` as your checkpoint. On later syncs, iterate
+`pages({ updatedSince: checkpoint })` and apply both updated records and deleted IDs.
+
+```ts
+let nextCheckpoint = checkpoint;
+for await (const page of todos.pages({ updatedSince: checkpoint })) {
+  for (const todo of page.items) await saveTodo(todo);
+  for (const id of page.meta?.deleted ?? []) await removeTodo(id);
+  nextCheckpoint = page.meta?.changes_until ?? nextCheckpoint;
+}
+await saveCheckpoint(nextCheckpoint);
+```
+
+The iterator continues through pages that contain only deletions. For manual paging, request the next page number
+with the same options and `cursor: page.nextCursor` while `page.hasNext` is true. The cursor is sent to the configured
+endpoint. For a full local copy, sync without filters or custom sorting. The server retains deleted IDs for 30 days.
+
+### Dashboards and OpenAPI
+
+```ts
+const dashboards = await oy.dashboards.list();
+const dashboard = await oy.dashboards.get(dashboardId);
+const organizationDocument = await oy.openApi();
+const endpointDocument = await oy.openApi('todos');
+```
 
 ## Cancel and time out
 
@@ -208,7 +302,8 @@ await api.todos.update(todo.id, { number: '9' }); // does not compile: `number` 
 ```
 
 Each generated method calls the client you made (`oy.records('todos')`), so the session, the refresh, the paging and
-the errors are the core's.
+the errors are the core's. With current OpenAPI documents, generated list methods check filter fields, operators,
+sortable fields, and include targets. Use an array to sort or include more than one field with generated methods.
 
 | Option               | What it does                                                                                                           |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -261,7 +356,6 @@ generator signs out when it is done.
 ## Not there yet
 
 - GraphQL.
-- Filtering and sorting a list.
 - Typed GraphQL.
 
 ## Development

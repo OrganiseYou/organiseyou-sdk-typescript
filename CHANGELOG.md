@@ -6,6 +6,15 @@ All notable changes to this package are written here. The format follows
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-03
+
+### Added
+
+- Server-side filters, sorting, and linked-record includes on record lists, with endpoint-specific options in generated clients.
+- Page metadata and cursor-based incremental sync via `pages()`, including pages that contain only deleted IDs.
+- OAuth sign-in with PKCE, API key and bearer authentication, and automatic client-credentials tokens.
+- Dashboard list and detail methods and access to organization-wide and endpoint OpenAPI documents.
+
 ## 1.0.0 - 2026-11-25
 
 The first public release, published on npm as `@organiseyou/sdk` under the MIT licence.

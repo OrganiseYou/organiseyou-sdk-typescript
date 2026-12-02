@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,6 +86,109 @@ describe.each([
     expect(project.diagnostics).toEqual([]);
   });
 });
+
+it(
+  'generates list options from the REST query contract and keeps the model for a list-only endpoint',
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'oy-list-contract-'));
+    const document = {
+      openapi: '3.0.3',
+      paths: {
+        '/rest/invoices/records': {
+          get: {
+            tags: ['invoices'],
+            parameters: [
+              {
+                name: 'filter',
+                in: 'query',
+                'x-organiseyou-filter-operators': {
+                  amount: ['gte', 'in'],
+                  title: ['eq', 'contains'],
+                },
+                schema: {
+                  properties: {
+                    amount: { properties: { gte: { type: 'integer' } } },
+                    title: { properties: { eq: { type: 'string' } } },
+                  },
+                },
+              },
+              { name: 'sort', in: 'query', 'x-organiseyou-sortable': ['amount', 'title'] },
+              {
+                name: 'include',
+                in: 'query',
+                'x-organiseyou-includes': { customer: ['customers', 'customers-public'] },
+              },
+              { name: 'updated_since', in: 'query' },
+            ],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': { schema: { $ref: '#/components/schemas/InvoiceList' } },
+                },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          InvoiceList: {
+            properties: {
+              data: {
+                items: {
+                  allOf: [
+                    { $ref: '#/components/schemas/Invoice' },
+                    { type: 'object', properties: { _included: { type: 'object' } } },
+                  ],
+                },
+              },
+            },
+          },
+          Invoice: {
+            properties: { id: { type: 'string' }, amount: { type: 'integer' } },
+            required: ['id'],
+          },
+        },
+      },
+    };
+    const file = join(dir, 'openapi.json');
+    await writeFile(file, JSON.stringify(document));
+    const project = await compileProject(file, {
+      query: `
+      import type { OrganiseYou } from '@organiseyou/sdk';
+      import { createApi } from './organiseyou/index.js';
+      declare const client: OrganiseYou;
+      const { invoices } = createApi(client);
+      const result = await invoices.list({
+        filter: { title: 'invoice', amount: { gte: 12, in: [12, 14] } },
+        sort: ['-amount', 'title'],
+        include: 'customer:customers-public',
+      });
+      const amount: number | undefined = result.items[0]?.amount;
+      const customer: string | undefined = result.items[0]?._included?.customer?.id;
+      for await (const page of invoices.pages({ updatedSince: '2026-01-01T00:00:00Z' })) {
+        const deleted: string[] | undefined = page.meta?.deleted;
+        void deleted;
+      }
+      // @ts-expect-error a numeric filter takes a number
+      await invoices.list({ filter: { amount: { gte: '12' } } });
+      // @ts-expect-error an unsupported filter operator
+      await invoices.list({ filter: { amount: { eq: 12 } } });
+      // @ts-expect-error an unknown sort field
+      await invoices.list({ sort: 'private' });
+      // @ts-expect-error the include is ambiguous without its endpoint
+      await invoices.list({ include: 'customer' });
+      void [amount, customer];
+    `,
+    });
+    try {
+      expect(project.diagnostics).toEqual([]);
+    } finally {
+      await Promise.all([project.cleanup(), rm(dir, { recursive: true, force: true })]);
+    }
+  },
+  SLOW,
+);
 
 describe('the code generated from awkward-names.json', () => {
   let models = '';

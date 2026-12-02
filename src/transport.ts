@@ -18,9 +18,11 @@ export interface SendOptions {
   method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   /** Starts with `/`, with every segment already percent-encoded. */
   path: string;
-  query?: { page?: number | undefined; perPage?: number | undefined };
-  /** Sent as JSON. */
+  query?: { page?: number | undefined; perPage?: number | undefined; parameters?: URLSearchParams };
+  /** Sent as JSON, or as form data when given URLSearchParams. */
   body?: unknown;
+  /** Use the API origin for platform OAuth routes. */
+  atOrigin?: true;
   /** Sent as `Authorization: Bearer`. Only `/rest/*` calls pass one. */
   accessToken?: string | undefined;
   /** Cancels the call. The returned promise then rejects with the signal's reason. */
@@ -47,7 +49,11 @@ export class Transport {
     // No request is made after an abort
     signal?.throwIfAborted();
 
-    const path = options.path + queryString(options.query);
+    const publicPath = options.path + queryString(options.query);
+    const parameters = options.query?.parameters?.toString();
+    const path = parameters
+      ? publicPath + (publicPath.includes('?') ? '&' : '?') + parameters
+      : publicPath;
     const started = Date.now();
     const controller = new AbortController();
     const state: { status: number | null } = { status: null };
@@ -88,7 +94,7 @@ export class Transport {
         signal.removeEventListener('abort', onAbort);
       this.#report({
         method: options.method,
-        path,
+        path: publicPath,
         status: state.status,
         durationMs: Date.now() - started,
       });
@@ -111,7 +117,10 @@ export class Transport {
       credentials: 'omit',
       signal,
     };
-    if (options.body !== undefined) {
+    if (options.body instanceof URLSearchParams) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      init.body = options.body.toString();
+    } else if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(options.body);
     }
@@ -121,7 +130,8 @@ export class Transport {
     let response: Response;
     let text: string;
     try {
-      response = await this.#config.fetch(this.#config.baseUrl + path, init);
+      const base = options.atOrigin ? new URL(this.#config.baseUrl).origin : this.#config.baseUrl;
+      response = await this.#config.fetch(base + path, init);
       state.status = response.status;
       text = await response.text();
     } catch (cause) {

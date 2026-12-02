@@ -2,6 +2,7 @@ import {
   compare,
   type EndpointModel,
   type FieldModel,
+  type ListQueryModel,
   type Model,
   type ObjectModel,
 } from './document.js';
@@ -33,6 +34,7 @@ interface Names {
   types: Map<string, string>;
   /** The endpoint name to the name of its class. */
   classes: Map<string, string>;
+  queries: Map<string, string>;
 }
 
 function allocateNames(model: Model): Names {
@@ -50,7 +52,11 @@ function allocateNames(model: Model): Names {
         : (types.get(endpoint.record) ?? typeIdentifier(endpoint.name));
     classes.set(endpoint.name, allocator.take(`${base}Endpoint`));
   }
-  return { types, classes };
+  const queries = new Map<string, string>();
+  for (const [endpoint, className] of classes) {
+    queries.set(endpoint, allocator.take(`${className}ListQuery`));
+  }
+  return { types, classes, queries };
 }
 
 /** Builds every file of the output from the model. The same model always gives the same text. */
@@ -96,9 +102,50 @@ function emitEndpoints(model: Model, names: Names, options: EmitOptions): string
     "import type * as m from './models.js';",
   ];
   for (const endpoint of model.endpoints) {
+    const query = names.queries.get(endpoint.name);
+    if (endpoint.query !== undefined && query !== undefined) {
+      lines.push('', ...emitListQuery(query, endpoint.query));
+    }
     lines.push('', ...emitEndpoint(endpoint, names));
   }
   return `${lines.join('\n')}\n`;
+}
+
+function emitListQuery(name: string, query: ListQueryModel): string[] {
+  const lines = [`export type ${name} = {`];
+  if (query.filters.length === 0) {
+    lines.push('  filter?: never;');
+  } else {
+    lines.push('  filter?: {');
+    for (const { field, operators, valueType } of query.filters) {
+      const value = valueType ?? 'oy.FilterValue';
+      const shorthand = operators.includes('eq') ? `${value} | ` : '';
+      lines.push(`    ${propertyKey(field)}?: ${shorthand}{`);
+      for (const operator of operators) {
+        let type = value;
+        if (operator === 'in' || operator === 'not_in') type = `string | readonly ${value}[]`;
+        if (operator === 'null' || operator === 'not_null') type = 'true';
+        if (operator === 'contains') type = 'string';
+        lines.push(`      ${operator}?: ${type};`);
+      }
+      lines.push('    };');
+    }
+    lines.push('  };');
+  }
+  const sort = query.sort.flatMap((field) => [field, `-${field}`]);
+  const include = query.includes.flatMap(({ field, endpoints }) => [
+    ...(endpoints.length === 1 ? [field] : []),
+    ...endpoints.map((endpoint) => `${field}:${endpoint}`),
+  ]);
+  for (const [key, choices] of [
+    ['sort', sort],
+    ['include', include],
+  ] as const) {
+    const union = choices.map(quote).join(' | ');
+    lines.push(union === '' ? `  ${key}?: never;` : `  ${key}?: ${union} | readonly (${union})[];`);
+  }
+  lines.push('};');
+  return lines;
 }
 
 function emitEndpoint(endpoint: EndpointModel, names: Names): string[] {
@@ -110,6 +157,15 @@ function emitEndpoint(endpoint: EndpointModel, names: Names): string[] {
   const record = typeOf(endpoint.record, 'oy.RecordData');
   const input = typeOf(endpoint.input, 'oy.RecordValues');
   const update = typeOf(endpoint.updateInput, 'oy.RecordValues');
+  const query = endpoint.query === undefined ? undefined : names.queries.get(endpoint.name);
+  const listOptions = (type: 'ListOptions' | 'AllOptions'): string =>
+    query === undefined
+      ? `oy.${type}`
+      : `Omit<oy.${type}, 'filter' | 'sort' | 'include'> & ${query}`;
+  const includeFields = endpoint.query?.includes
+    .map(({ field }) => `${propertyKey(field)}?: oy.RecordData | null;`)
+    .join(' ');
+  const listed = includeFields ? `${record} & { _included?: { ${includeFields} } }` : record;
 
   const lines = [
     '/** The records of one endpoint, with only the operations the organization has switched on. */',
@@ -125,12 +181,16 @@ function emitEndpoint(endpoint: EndpointModel, names: Names): string[] {
   };
   if (endpoint.list) {
     method([
-      `  list(options?: oy.ListOptions): Promise<oy.Page<${record}>> {`,
-      `    return this.#records.list(options) as unknown as Promise<oy.Page<${record}>>;`,
+      `  list(options?: ${listOptions('ListOptions')}): Promise<oy.Page<${listed}>> {`,
+      `    return this.#records.list(options) as unknown as Promise<oy.Page<${listed}>>;`,
       '  }',
       '',
-      `  all(options?: oy.AllOptions): AsyncGenerator<${record}, void, undefined> {`,
-      `    return this.#records.all(options) as unknown as AsyncGenerator<${record}, void, undefined>;`,
+      `  all(options?: ${listOptions('AllOptions')}): AsyncGenerator<${listed}, void, undefined> {`,
+      `    return this.#records.all(options) as unknown as AsyncGenerator<${listed}, void, undefined>;`,
+      '  }',
+      '',
+      `  pages(options?: ${listOptions('AllOptions')}): AsyncGenerator<oy.Page<${listed}>, void, undefined> {`,
+      `    return this.#records.pages(options) as unknown as AsyncGenerator<oy.Page<${listed}>, void, undefined>;`,
       '  }',
     ]);
   }

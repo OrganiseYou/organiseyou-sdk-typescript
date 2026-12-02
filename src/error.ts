@@ -40,7 +40,7 @@ export class OrganiseYouError extends Error {
   readonly status?: number;
   /** The server's `error` code, such as `validation_failed`. Absent when the body is not in the server's shape. */
   readonly code?: string;
-  /** The messages of a `422`, per field alias. Empty for every other error. */
+  /** The server's messages keyed by field alias or query parameter. */
   readonly fieldErrors: Readonly<Record<string, string[]>>;
   /** The seconds to wait, from the `Retry-After` header. */
   readonly retryAfterSeconds?: number;

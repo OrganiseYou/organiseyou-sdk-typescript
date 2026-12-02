@@ -1,6 +1,9 @@
-import { Auth } from './auth.js';
+import { Auth, type RequestOptions } from './auth.js';
 import { type ClientOptions, organizationBaseUrl, resolveConfig } from './config.js';
-import type { RateLimit } from './error.js';
+import { Dashboards } from './dashboards.js';
+import { OrganiseYouError, type RateLimit } from './error.js';
+import { RestAuthorization, type RestCredentials } from './oauth.js';
+import { encodeSegment } from './path.js';
 import { Records } from './records.js';
 import { Session, SessionEngine } from './session.js';
 import { MemoryTokenStore, type TokenStore } from './store.js';
@@ -11,6 +14,14 @@ export interface OrganiseYouOptions extends ClientOptions {
   baseUrl: string;
   /** Where the session is kept. Defaults to a `MemoryTokenStore`. */
   tokenStore?: TokenStore;
+  /** Authorize REST calls with a supplied credential instead of a user session. */
+  credentials?: RestCredentials;
+}
+
+export interface OpenApiDocument {
+  openapi: string;
+  paths: Record<string, unknown>;
+  [key: string]: unknown;
 }
 
 /** A client for one organization's API. */
@@ -21,17 +32,50 @@ export class OrganiseYou {
   readonly session: Session;
   /** Sign-in, sign-out, registration and password reset. */
   readonly auth: Auth;
+  readonly dashboards: Dashboards;
 
   constructor(options: OrganiseYouOptions) {
-    this.#transport = new Transport(resolveConfig(options.baseUrl, options));
-    this.#engine = new SessionEngine(this.#transport, options.tokenStore ?? new MemoryTokenStore());
+    const config = resolveConfig(options.baseUrl, options);
+    this.#transport = new Transport(config);
+    const authorization =
+      options.credentials === undefined
+        ? undefined
+        : new RestAuthorization(this.#transport, config.baseUrl, options.credentials);
+    this.#engine = new SessionEngine(
+      this.#transport,
+      options.tokenStore ?? new MemoryTokenStore(),
+      authorization,
+    );
     this.session = new Session(this.#engine);
-    this.auth = new Auth(this.#engine, this.#transport);
+    this.auth = new Auth(this.#engine, this.#transport, config.baseUrl);
+    this.dashboards = new Dashboards(this.#engine);
   }
 
   /** The records of one endpoint, by its name: `list`, `all`, `get`, `create`, `update` and `delete`. */
   records(name: string): Records {
     return new Records(this.#engine, name);
+  }
+
+  /** Gets the organization-wide document, or the document of a single endpoint. */
+  async openApi(endpoint?: string, options: RequestOptions = {}): Promise<OpenApiDocument> {
+    const path =
+      endpoint === undefined
+        ? '/rest/openapi.json'
+        : `/rest/${encodeSegment(endpoint, 'The endpoint name')}/openapi.json`;
+    const answer = await this.#engine.authorized({ method: 'GET', path, signal: options.signal });
+    const document = answer as Partial<OpenApiDocument> | null;
+    if (
+      typeof document?.openapi !== 'string' ||
+      typeof document.paths !== 'object' ||
+      document.paths === null ||
+      Array.isArray(document.paths)
+    ) {
+      throw new OrganiseYouError({
+        kind: 'decoding',
+        message: 'The OpenAPI answer is not in the expected shape.',
+      });
+    }
+    return document as OpenApiDocument;
   }
 
   /**
