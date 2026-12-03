@@ -64,7 +64,21 @@ jobs:
       - run: npm run conformance:check
       - run: npm run build
 
-      # Shows the file list in the log before anything is sent
-      - run: npm publish --dry-run
+      - name: Pack and verify the npm package
+        id: package
+        run: |
+          package_dir="$(mktemp -d "$RUNNER_TEMP/npm-package.XXXXXX")"
+          filename="$(npm pack --pack-destination "$package_dir")"
+          tarball="$package_dir/$filename"
+          tar -xzf "$tarball" -C "$package_dir"
+          manifest="$package_dir/package/package.json"
+          cli="$package_dir/package/dist/cli.js"
+          test "$(node -p 'require(process.argv[1]).bin.organiseyou' "$manifest")" = 'dist/cli.js'
+          test -x "$cli"
+          node "$cli" --version
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
 
-      - run: npm publish
+      - name: Publish the verified package
+        env:
+          TARBALL: ${{ steps.package.outputs.tarball }}
+        run: npm publish "$TARBALL" --loglevel=verbose

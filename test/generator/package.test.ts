@@ -18,6 +18,6 @@ describe('the package', () => {
     expect(pkg.dependencies).toBeUndefined();
     expect(pkg.peerDependencies).toBeUndefined();
     expect(pkg.optionalDependencies).toBeUndefined();
-    expect(pkg.bin).toEqual({ organiseyou: './dist/cli.js' });
+    expect(pkg.bin).toEqual({ organiseyou: 'dist/cli.js' });
   });
 });
