@@ -626,7 +626,7 @@ describe('SDK-09 the other auth calls', () => {
     expect(oy.session.state.status).toBe('signedIn');
   });
 
-  it('returns the workspaces, rights, may_hand_out and record_access from me(), and keeps working without them', async () => {
+  it('returns the workspaces, rights, may_hand_out, record_access and fields from me(), and keeps working without them', async () => {
     const server = newServer();
     const base = {
       user: USER,
@@ -645,6 +645,7 @@ describe('SDK-09 the other auth calls', () => {
       rights: { RIDE: { read: true, add: false, change: true, delete: false } },
       may_hand_out: false,
       record_access: { RIDE: 'private', DRIVER: null },
+      fields: { RIDE: { PRICE: 'hidden', NOTE: 'read' } },
     };
     let answer: unknown = body;
     const authorizedFetch = server.fetch;
@@ -660,12 +661,15 @@ describe('SDK-09 the other auth calls', () => {
     expect(me.rights?.DRIVER?.read).toBeUndefined();
     expect(me.record_access?.RIDE).toBe('private');
     expect(me.workspaces?.[0]?.key).toBeNull();
+    expect(me.fields?.RIDE?.PRICE).toBe('hidden');
+    expect(me.fields?.RIDE?.START).toBeUndefined();
 
     answer = base;
     const old = await oy.auth.me();
     expect(old).toEqual(base);
     expect(old.rights?.RIDE?.change).toBeUndefined();
     expect(old.may_hand_out).toBeUndefined();
+    expect(old.fields?.RIDE?.PRICE).toBeUndefined();
   });
 
   it('answers decoding when /rest/me is not in the expected shape', async () => {
