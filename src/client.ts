@@ -9,6 +9,7 @@ import {
   type GraphQLResult,
   type GraphQLVariables,
 } from './graphql.js';
+import { GraphQLRecords, type FieldCache } from './graphql-records.js';
 import { encodeSegment } from './path.js';
 import { Records } from './records.js';
 import { Session, SessionEngine } from './session.js';
@@ -34,6 +35,8 @@ export interface OpenApiDocument {
 export class OrganiseYou {
   readonly #transport: Transport;
   readonly #engine: SessionEngine;
+  /** The fields of each endpoint's GraphQL type, read once per session. */
+  readonly #graphqlFields: FieldCache = new Map();
   /** The session: its state, changes, and `restore()`. */
   readonly session: Session;
   /** Sign-in, sign-out, registration and password reset. */
@@ -55,6 +58,10 @@ export class OrganiseYou {
     this.session = new Session(this.#engine);
     this.auth = new Auth(this.#engine, this.#transport, config.baseUrl);
     this.dashboards = new Dashboards(this.#engine);
+    // Another person may see other fields
+    this.#engine.onChange(() => {
+      this.#graphqlFields.clear();
+    });
   }
 
   /** The records of one endpoint, by its name: `list`, `all`, `get`, `create`, `update` and `delete`. */
@@ -73,6 +80,15 @@ export class OrganiseYou {
     options: GraphQLOptions = {},
   ): Promise<GraphQLResult<T>> {
     return sendGraphQL<T>(this.#engine, query, variables, options);
+  }
+
+  /**
+   * The records of one endpoint over GraphQL, by its name: `list`, `page`, `all`, `get`, `create`, `update`,
+   * `delete` and `aggregate`. `filter` and `sort` take the same shape as `records(name)`. The name and every field
+   * name must be plain names (letters, digits and underscores); values are only ever sent as variables.
+   */
+  graphqlRecords(name: string): GraphQLRecords {
+    return new GraphQLRecords(this.#engine, name, this.#graphqlFields);
   }
 
   /** Gets the organization-wide document, or the document of a single endpoint. */
