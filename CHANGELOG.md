@@ -6,6 +6,28 @@ All notable changes to this package are written here. The format follows
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-13
+
+Needs an OrganiseYou release with filter, sort and paging on GraphQL lists for `filter`, `sort`, `page()`, `all()` and
+a filtered `aggregate()`. Nothing that worked in 1.1.0 changes.
+
+### Added
+
+- `oy.graphql(query, variables, { operationName, signal })`: one GraphQL query or mutation at the organization's
+  `/graphql` address, with the session or credentials of the client and the refresh after a `401`. It answers `data`
+  and `extensions`. An answer with `errors`, also a `200` with partial `data`, throws an `OrganiseYouError` with every
+  error in the new `graphqlErrors` (message, code, parameter, path) and each parameter's messages in `fieldErrors`;
+  the partial `data` and `extensions` are on the error and are not printed.
+- `oy.graphqlRecords(name)` with `list`, `page`, `all`, `get`, `create`, `update`, `delete` and `aggregate`. `filter`
+  and `sort` take the same shape as `oy.records(name)`. `page()` answers `{ items, total, page, perPage, hasMore }`
+  and a daily-limit notice; `all()` walks the pages, with an optional `limit`; `aggregate({ groupBy, filter })`
+  answers `{ total, groups }`. `fields` picks the fields to read; without it every readable field is read. Names are
+  checked as plain names and every value is sent as a variable.
+- The scopes `graphql:read` and `graphql:write` for client credentials and OAuth sign-in (`ApiScope`, `GraphQLScope`).
+- The types `GraphQLResult`, `GraphQLExtensions`, `GraphQLDailyLimitNotice`, `GraphQLOptions`, `GraphQLVariables`,
+  `GraphQLErrorDetail`, `GraphQLRecords`, `GraphQLPage`, `GraphQLListOptions`, `GraphQLAllOptions`,
+  `GraphQLQueryOptions`, `GraphQLFieldsOptions`, `AggregateOptions`, `AggregateResult` and `AggregateGroup`.
+
 ## 1.1.0 - 2026-12-03
 
 ### Added
