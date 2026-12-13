@@ -170,15 +170,16 @@ throws becomes an `OrganiseYouError` of kind `storage`.
 
 Every failure is an `OrganiseYouError`:
 
-| Field               | Meaning                                                                                         |
-| ------------------- | ----------------------------------------------------------------------------------------------- |
-| `kind`              | `http`, `network`, `timeout`, `decoding`, `signedOut` or `storage`.                             |
-| `status`            | The HTTP status, when the server answered.                                                      |
-| `code`              | The server's error code, such as `validation_failed`. Absent when the body is not the server's. |
-| `message`           | The server's text, or the SDK's for the other kinds.                                            |
-| `fieldErrors`       | The messages of a `422`, per field. Empty otherwise.                                            |
-| `retryAfterSeconds` | From the `Retry-After` header.                                                                  |
-| `rateLimit`         | `{ limit, remaining, resetSeconds }` from the `RateLimit-*` headers.                            |
+| Field               | Meaning                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------- |
+| `kind`              | `http`, `network`, `timeout`, `decoding`, `signedOut` or `storage`.                               |
+| `status`            | The HTTP status, when the server answered.                                                        |
+| `code`              | The server's error code, such as `validation_failed`. Absent when the body is not the server's.   |
+| `message`           | The server's text, or the SDK's for the other kinds.                                              |
+| `fieldErrors`       | The messages of a `422`, per field. Empty otherwise.                                              |
+| `retryAfterSeconds` | From the `Retry-After` header.                                                                    |
+| `rateLimit`         | `{ limit, remaining, resetSeconds }` from the `RateLimit-*` headers.                              |
+| `graphqlErrors`     | Every error of a GraphQL answer, with `message`, `code`, `parameter` and `path`. Empty otherwise. |
 
 `decoding` means the answer was not the expected JSON, such as a proxy's HTML page. A `429` is returned as an error
 with `retryAfterSeconds`; the app decides whether to wait. Nothing is retried by itself, apart from the one retry after
@@ -257,6 +258,94 @@ const dashboard = await oy.dashboards.get(dashboardId);
 const organizationDocument = await oy.openApi();
 const endpointDocument = await oy.openApi('todos');
 ```
+
+## GraphQL
+
+The organization's GraphQL address takes the same session or credentials as REST: the same refresh after a `401`, the
+same errors and the same `signal`. A token needs the scope `graphql:read` (and `graphql:write` to write); an app user's
+sign-in already has them, and `clientCredentials` and OAuth sign-in accept them in `scopes`.
+
+### Lists, filter, sort and paging
+
+`oy.graphqlRecords(name)` reads and writes one endpoint. `filter` and `sort` take the same shape as `oy.records(name)`,
+so moving a list from REST to GraphQL is a change of helper:
+
+```ts
+const requests = oy.graphqlRecords('holiday_requests');
+
+const open = await requests.list({
+  filter: { status: 'Open', starts_on: { gte: '2026-12-01' } },
+  sort: ['-starts_on', 'name'],
+  fields: ['name', 'status', 'starts_on'],
+}); // the rows, each with its id
+
+const page = await requests.page({
+  page: 2,
+  perPage: 20,
+  filter: { status: { in: ['Open', 'Approved'] } },
+});
+// { items, total, page, perPage, hasMore }; total counts every matching record you may see
+
+for await (const request of requests.all({
+  filter: { who: { null: true } },
+  perPage: 100,
+  limit: 500,
+})) {
+  // page after page, until hasMore is false or 500 records were read
+}
+
+await requests.get(id, { fields: ['name'] }); // null when the server answers none
+await requests.create({ name: 'Ann', status: 'Open' }, { fields: ['name'] });
+await requests.update(id, { status: 'Approved' });
+await requests.delete(id);
+```
+
+- **Filter:** a scalar is short for `eq`; the operators are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `in`,
+  `not_in`, `null` and `not_null`, as on REST. Values are sent as text and read by the field's type: dates
+  `2026-12-01`, numbers `12.5`, `true`/`false`. `in` and `not_in` take a list or values separated by commas. Filters
+  combine with AND.
+- **Sort:** field names in priority order, `-` for descending, as a list or separated by commas.
+- **Paging:** `page` from 1 and `perPage` up to 200 (the server's default is 50). `page()` answers `total` and
+  `hasMore`; `dailyLimit` is there when the page stopped at the person's daily limit. `all()` stops when `hasMore` is
+  false, at an empty page, or at `limit` records.
+- **Fields:** `fields` picks the fields to read; the `id` is always read. Without it every field the session may read
+  is read: the SDK asks the server once for the fields of the endpoint and keeps the answer until the session changes.
+- The server allows at most 10 filters, 100 values in a list and 3 sort fields. A refused filter or sort throws an
+  `OrganiseYouError` with status `400`, the server's `code` (such as `unknown_field` or `operator_not_allowed`) and
+  the message under its parameter in `fieldErrors`, such as `fieldErrors['filter.status']` or `fieldErrors.sort`.
+
+The endpoint name and every name in `fields` and `groupBy` must be plain names (letters, digits and underscores, not
+starting with a digit), or the call throws a `TypeError` before anything is sent. Every value, id and filter is sent
+as a GraphQL variable, never written into the query.
+
+### Counts and totals
+
+```ts
+const { total, groups } = await requests.aggregate({
+  groupBy: 'status',
+  filter: { starts_on: { gte: '2026-12-01' } },
+});
+// total: 4, groups: [{ value: 'Approved', count: 1 }, { value: 'Open', count: 2 }, { value: 'Rejected', count: 1 }]
+```
+
+`aggregate()` counts the matching records the session may see, without reading them. Without `groupBy` only `total`
+is counted and `groups` is empty. It needs GraphQL's "other" access on the endpoint.
+
+### Your own queries
+
+```ts
+const { data, extensions } = await oy.graphql<{ holiday_requests_aggregate: { total: number } }>(
+  'query ($f: [RecordFilter!]) { holiday_requests_aggregate(filter: $f) { total } }',
+  { f: [{ field: 'status', op: 'eq', value: 'Open' }] },
+);
+```
+
+`oy.graphql(query, variables, { operationName, signal })` sends one query or mutation and answers `data` and, when
+the server sends them, `extensions` (such as `daily_limit` notices). Put values in `variables`, not in the query. On
+GraphQL, REST's `null` operator is called `is_null`. An answer with `errors` throws an `OrganiseYouError`, also a
+`200` with partial `data`: every error is in `graphqlErrors` with its `message`, `code`, `parameter` and `path`, and
+the partial `data` and the `extensions` are on the error but not printed when it is logged. A `429` keeps
+`retryAfterSeconds` and the daily-limit refusal.
 
 ## Cancel and time out
 
@@ -355,7 +444,6 @@ generator signs out when it is done.
 
 ## Not there yet
 
-- GraphQL.
 - Typed GraphQL.
 
 ## Development
