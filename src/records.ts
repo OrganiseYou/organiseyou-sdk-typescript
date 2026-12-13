@@ -6,6 +6,12 @@ import type { SessionEngine } from './session.js';
 /** A record as the server sends it: the fields of the endpoint, and its `id`. */
 export interface RecordData {
   id: string;
+  /**
+   * Whether the signed-in person may change this record. Sent on every row of a REST list or get answer to a token
+   * with `rest:write`; not on GraphQL rows nor on linked records in `meta.included`, and absent from an OrganiseYou
+   * release without it.
+   */
+  _can_change?: boolean;
   [field: string]: unknown;
 }
 

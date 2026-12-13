@@ -7,6 +7,7 @@ import {
   OrganiseYouError,
   SessionStorageTokenStore,
   StoredSession,
+  type Me,
   type RequestInfo,
   type SessionState,
   type TokenStore,
@@ -623,6 +624,48 @@ describe('SDK-09 the other auth calls', () => {
     await withMe.auth.signIn({ identifier: USER.email, password: server.password });
     expect(await withMe.auth.me()).toEqual(body);
     expect(oy.session.state.status).toBe('signedIn');
+  });
+
+  it('returns the workspaces, rights, may_hand_out and record_access from me(), and keeps working without them', async () => {
+    const server = newServer();
+    const base = {
+      user: USER,
+      organization: { id: 'org-1', slug: 'acme', name: 'Acme' },
+      roles: ['app_user'],
+      permissions: [],
+      scopes: ['rest:read', 'rest:write'],
+      token: { expires_at: '2030-01-01T10:30:00Z' },
+    };
+    const body = {
+      ...base,
+      workspaces: [
+        { key: null, name: 'Acme' },
+        { key: 'north', name: 'North' },
+      ],
+      rights: { RIDE: { read: true, add: false, change: true, delete: false } },
+      may_hand_out: false,
+      record_access: { RIDE: 'private', DRIVER: null },
+    };
+    let answer: unknown = body;
+    const authorizedFetch = server.fetch;
+    const oy = new OrganiseYou({
+      baseUrl: BASE_URL,
+      fetch: (input, init) =>
+        input.endsWith('/rest/me') ? Promise.resolve(json(answer)) : authorizedFetch(input, init),
+    });
+    await oy.auth.signIn({ identifier: USER.email, password: server.password });
+    const me: Me = await oy.auth.me();
+    expect(me).toEqual(body);
+    expect(me.rights?.RIDE?.change).toBe(true);
+    expect(me.rights?.DRIVER?.read).toBeUndefined();
+    expect(me.record_access?.RIDE).toBe('private');
+    expect(me.workspaces?.[0]?.key).toBeNull();
+
+    answer = base;
+    const old = await oy.auth.me();
+    expect(old).toEqual(base);
+    expect(old.rights?.RIDE?.change).toBeUndefined();
+    expect(old.may_hand_out).toBeUndefined();
   });
 
   it('answers decoding when /rest/me is not in the expected shape', async () => {

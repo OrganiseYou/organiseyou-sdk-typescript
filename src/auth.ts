@@ -23,7 +23,35 @@ export interface Me {
   permissions: string[];
   scopes: string[];
   token: { expires_at: string };
+  /** The workspaces the person belongs to. Absent from an OrganiseYou release without workspaces. */
+  workspaces?: MeWorkspace[];
+  /**
+   * What the person may do per list, by the list's stored name in upper case (`RIDE`). Only lists with any right
+   * are present; `{}` when there are none. Read it as `me.rights?.RIDE?.change`.
+   */
+  rights?: Record<string, MeRights>;
+  /** Whether the person may hand out access to others. */
+  may_hand_out?: boolean;
+  /** The record access per list, by the list's stored name in upper case; `{}` when there is none. */
+  record_access?: Record<string, RecordAccess | null>;
 }
+
+/** One workspace of the signed-in person. */
+export interface MeWorkspace {
+  key: string | null;
+  name: string;
+}
+
+/** The rights of the signed-in person on one list. */
+export interface MeRights {
+  read: boolean;
+  add: boolean;
+  change: boolean;
+  delete: boolean;
+}
+
+/** Which records of a list a person reaches: only their own (`private`), all to read, or all to change. */
+export type RecordAccess = 'private' | 'read' | 'edit';
 
 /** Sign-in, sign-out, registration and password reset, as `oy.auth`. */
 export class Auth {

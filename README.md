@@ -68,6 +68,7 @@ await oy.auth.register({ name, identifier, password }); // { status: 'verificati
 await oy.auth.forgotPassword({ identifier, redirectUrl: 'https://app.example.test/reset' });
 await oy.auth.resetPassword({ token, password }); // signs nobody in
 const me = await oy.auth.me(); // user, organization, roles, permissions, scopes
+me.rights?.RIDE?.change; // per list, when the server sends workspaces, rights and record access
 ```
 
 A reset link ends in `#token=<key>`. Read the key on your reset page, then take it out of the address bar:
