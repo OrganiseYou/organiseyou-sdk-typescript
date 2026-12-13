@@ -87,7 +87,7 @@ export class FakeServer {
   currentAccess = '';
   currentRefresh = '';
   expiresIn = 1800;
-  /** Every `/rest/*` call is answered 401 unauthenticated, whatever the token. */
+  /** Every `/rest/*` and `/graphql` call is answered 401 unauthenticated, whatever the token. */
   rejectAllRest = false;
   /** Answers `/auth/token` with this instead of working, when set. */
   tokenOverride: (() => Response | Promise<Response>) | undefined;
@@ -95,7 +95,7 @@ export class FakeServer {
   revokeOverride: (() => Response | Promise<Response>) | undefined;
   /** A refresh token may be sent again (a refresh whose answer was lost to the network). */
   allowRepeatedRefresh = false;
-  /** Answers a `/rest/*` call instead of working, when it returns a response. */
+  /** Answers a `/rest/*` or `/graphql` call instead of working, when it returns a response. The token is not checked. */
   restOverride: ((call: RecordedCall) => Response | Promise<Response> | undefined) | undefined;
   /** Every call is logged here as `fetch <path>`, in the order it arrives. */
   log: string[] | undefined;
@@ -177,7 +177,7 @@ export class FakeServer {
       if (this.revokeOverride !== undefined) return this.revokeOverride();
       return json({});
     }
-    if (call.path.startsWith('/rest/')) {
+    if (call.path.startsWith('/rest/') || call.path === '/graphql') {
       const overridden = this.restOverride?.(call);
       if (overridden !== undefined) return overridden;
       const bearer = call.headers['authorization'];

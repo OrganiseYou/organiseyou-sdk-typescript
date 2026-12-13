@@ -3,6 +3,12 @@ import { type ClientOptions, organizationBaseUrl, resolveConfig } from './config
 import { Dashboards } from './dashboards.js';
 import { OrganiseYouError, type RateLimit } from './error.js';
 import { RestAuthorization, type RestCredentials } from './oauth.js';
+import {
+  sendGraphQL,
+  type GraphQLOptions,
+  type GraphQLResult,
+  type GraphQLVariables,
+} from './graphql.js';
 import { encodeSegment } from './path.js';
 import { Records } from './records.js';
 import { Session, SessionEngine } from './session.js';
@@ -54,6 +60,19 @@ export class OrganiseYou {
   /** The records of one endpoint, by its name: `list`, `all`, `get`, `create`, `update` and `delete`. */
   records(name: string): Records {
     return new Records(this.#engine, name);
+  }
+
+  /**
+   * Runs one GraphQL query or mutation at the organization's `/graphql` address, with the session or credentials of
+   * this client. Values belong in `variables`, never in the query text. An answer with errors throws an
+   * `OrganiseYouError` with every error in `graphqlErrors`, also a `200` with partial `data` (then on `error.data`).
+   */
+  graphql<T = Record<string, unknown>>(
+    query: string,
+    variables?: GraphQLVariables,
+    options: GraphQLOptions = {},
+  ): Promise<GraphQLResult<T>> {
+    return sendGraphQL<T>(this.#engine, query, variables, options);
   }
 
   /** Gets the organization-wide document, or the document of a single endpoint. */

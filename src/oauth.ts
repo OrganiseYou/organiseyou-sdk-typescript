@@ -3,6 +3,9 @@ import type { AuthorizedRequest } from './session.js';
 import type { Transport } from './transport.js';
 
 export type RestScope = 'rest:read' | 'rest:write';
+/** `graphql:read` or `graphql:write`: either one lets a token reach `/graphql`. */
+export type GraphQLScope = 'graphql:read' | 'graphql:write';
+export type ApiScope = RestScope | GraphQLScope;
 
 export type RestCredentials =
   | { kind: 'apiKey'; apiKey: string }
@@ -11,14 +14,14 @@ export type RestCredentials =
       kind: 'clientCredentials';
       clientId: string;
       clientSecret: string;
-      scopes?: readonly RestScope[];
+      scopes?: readonly ApiScope[];
     };
 
 export interface OAuthOptions {
   clientId: string;
   redirectUri: string;
   /** Defaults to read-only REST access. */
-  scopes?: readonly RestScope[];
+  scopes?: readonly ApiScope[];
 }
 
 /** Keep this transaction in the app until the redirect returns. The verifier belongs only to that transaction. */
