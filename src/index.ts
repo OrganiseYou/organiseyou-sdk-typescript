@@ -17,6 +17,17 @@ export type {
   GraphQLVariables,
 } from './graphql.js';
 export type {
+  AggregateGroup,
+  AggregateOptions,
+  AggregateResult,
+  GraphQLAllOptions,
+  GraphQLFieldsOptions,
+  GraphQLListOptions,
+  GraphQLPage,
+  GraphQLQueryOptions,
+  GraphQLRecords,
+} from './graphql-records.js';
+export type {
   ApiScope,
   GraphQLScope,
   OAuthAuthorization,
