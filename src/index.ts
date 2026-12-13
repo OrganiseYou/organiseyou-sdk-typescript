@@ -1,4 +1,12 @@
-export type { Auth, Me, RequestOptions, StatusResult } from './auth.js';
+export type {
+  Auth,
+  Me,
+  MeRights,
+  MeWorkspace,
+  RecordAccess,
+  RequestOptions,
+  StatusResult,
+} from './auth.js';
 export { OrganiseYou, type OpenApiDocument, type OrganiseYouOptions } from './client.js';
 export type { FetchLike } from './config.js';
 export type { Dashboard, DashboardColumn, Dashboards } from './dashboards.js';

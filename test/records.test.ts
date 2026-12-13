@@ -518,6 +518,28 @@ describe('SDK-10 the record calls', () => {
     expect(call?.headers['authorization']).toBe(`Bearer ${fake.currentAccess}`);
   });
 
+  it('keeps _can_change on every row of a list and on a get, and reads a row without it', async () => {
+    const fake = makeServer();
+    fake.restOverride = (call) =>
+      call.path.startsWith('/rest/todos/records')
+        ? listAnswer(
+            [
+              { ...record(1), _can_change: true },
+              { ...record(2), _can_change: false },
+            ],
+            2,
+          )
+        : json({ ...record(3), _can_change: false });
+    const oy = await signedIn(fake);
+    const todos = oy.records('todos');
+    const page = await todos.list();
+    expect(page.items.map((item) => item._can_change)).toEqual([true, false]);
+    const one: RecordData = await todos.get('rec-3');
+    expect(one._can_change).toBe(false);
+    fake.restOverride = () => json(record(4));
+    expect((await todos.get('rec-4'))._can_change).toBeUndefined();
+  });
+
   it('sends an endpoint name such as "my todos/x" as /rest/my%20todos%2Fx/records, and a record id as one segment', async () => {
     const fake = makeServer();
     fake.restOverride = (call) =>

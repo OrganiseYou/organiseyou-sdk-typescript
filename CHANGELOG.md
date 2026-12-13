@@ -6,6 +6,20 @@ All notable changes to this package are written here. The format follows
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-13
+
+Needs an OrganiseYou release with workspaces and access rights for the new fields. Against an older release they are
+absent, and nothing that worked in 1.2.0 changes.
+
+### Added
+
+- `oy.auth.me()` types the optional fields `workspaces` (`{ key, name }`), `rights` (per list in upper case, with
+  `read`, `add`, `change` and `delete`, for example `me.rights?.RIDE?.change`), `may_hand_out` and `record_access`
+  (`private`, `read`, `edit` or `null` per list).
+- `RecordData._can_change`: whether the signed-in person may change the record. It is on every row of a REST list or
+  get answer to a token with `rest:write`; not on GraphQL rows nor on linked records in `meta.included`.
+- The types `MeWorkspace`, `MeRights` and `RecordAccess`.
+
 ## 1.2.0 - 2026-12-13
 
 Needs an OrganiseYou release with filter, sort and paging on GraphQL lists for `filter`, `sort`, `page()`, `all()` and
