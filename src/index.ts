@@ -1,5 +1,6 @@
 export type {
   Auth,
+  FieldAccess,
   Me,
   MeRights,
   MeWorkspace,

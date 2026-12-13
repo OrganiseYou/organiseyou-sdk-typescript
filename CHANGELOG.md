@@ -15,10 +15,11 @@ absent, and nothing that worked in 1.2.0 changes.
 
 - `oy.auth.me()` types the optional fields `workspaces` (`{ key, name }`), `rights` (per list in upper case, with
   `read`, `add`, `change` and `delete`, for example `me.rights?.RIDE?.change`), `may_hand_out` and `record_access`
-  (`private`, `read`, `edit` or `null` per list).
+  (`private`, `read`, `edit` or `null` per list), and `fields` (per list and field in upper case, `hidden`, `read` or
+  `edit`; only the fields whose access differs from the list's rights).
 - `RecordData._can_change`: whether the signed-in person may change the record. It is on every row of a REST list or
   get answer to a token with `rest:write`; not on GraphQL rows nor on linked records in `meta.included`.
-- The types `MeWorkspace`, `MeRights` and `RecordAccess`.
+- The types `MeWorkspace`, `MeRights`, `RecordAccess` and `FieldAccess`.
 
 ## 1.2.0 - 2026-12-13
 

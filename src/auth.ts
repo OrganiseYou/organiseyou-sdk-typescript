@@ -34,6 +34,11 @@ export interface Me {
   may_hand_out?: boolean;
   /** The record access per list, by the list's stored name in upper case; `{}` when there is none. */
   record_access?: Record<string, RecordAccess | null>;
+  /**
+   * Field access per list and field, by their stored names in upper case (`RIDE` → `PRICE`). Holds only the fields
+   * whose access differs from the list's rights; `{}` when there are none.
+   */
+  fields?: Record<string, Record<string, FieldAccess>>;
 }
 
 /** One workspace of the signed-in person. */
@@ -52,6 +57,9 @@ export interface MeRights {
 
 /** Which records of a list a person reaches: only their own (`private`), all to read, or all to change. */
 export type RecordAccess = 'private' | 'read' | 'edit';
+
+/** What the signed-in person may do with one field: not see it, only read it, or change it. */
+export type FieldAccess = 'hidden' | 'read' | 'edit';
 
 /** Sign-in, sign-out, registration and password reset, as `oy.auth`. */
 export class Auth {
