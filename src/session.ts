@@ -22,7 +22,7 @@ export type SessionListener = (state: SessionState) => void;
 /** The access token is renewed when it ends within this time. */
 const REFRESH_MARGIN_MS = 60_000;
 
-/** What a call to a `/rest/*` path needs. The access token is added here. */
+/** What a call to a `/rest/*` or `/graphql` path needs. The access token is added here. */
 export type AuthorizedRequest = Omit<SendOptions, 'accessToken' | 'atOrigin'>;
 
 /** The session of one client, as `oy.session` shows it. */

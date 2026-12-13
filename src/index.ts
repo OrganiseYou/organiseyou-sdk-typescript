@@ -5,10 +5,25 @@ export type { Dashboard, DashboardColumn, Dashboards } from './dashboards.js';
 export {
   OrganiseYouError,
   type ErrorKind,
+  type GraphQLErrorDetail,
   type OrganiseYouErrorInit,
   type RateLimit,
 } from './error.js';
-export type { OAuthAuthorization, OAuthOptions, RestCredentials, RestScope } from './oauth.js';
+export type {
+  GraphQLDailyLimitNotice,
+  GraphQLExtensions,
+  GraphQLOptions,
+  GraphQLResult,
+  GraphQLVariables,
+} from './graphql.js';
+export type {
+  ApiScope,
+  GraphQLScope,
+  OAuthAuthorization,
+  OAuthOptions,
+  RestCredentials,
+  RestScope,
+} from './oauth.js';
 export type {
   AllOptions,
   DailyLimitNotice,

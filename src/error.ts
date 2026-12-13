@@ -27,6 +27,22 @@ export interface OrganiseYouErrorInit {
   fieldErrors?: Record<string, string[]> | undefined;
   retryAfterSeconds?: number | undefined;
   rateLimit?: RateLimit | undefined;
+  graphqlErrors?: readonly GraphQLErrorDetail[] | undefined;
+  data?: unknown;
+  extensions?: Readonly<Record<string, unknown>> | undefined;
+}
+
+/** One entry of a GraphQL answer's `errors`. */
+export interface GraphQLErrorDetail {
+  message: string;
+  /** `extensions.code`, such as `unknown_field` or `daily_limit_reached`. */
+  code?: string;
+  /** `extensions.parameter`, the argument the error is about, such as `filter.status`. */
+  parameter?: string;
+  /** The path of the field in `data` that failed. */
+  path?: readonly (string | number)[];
+  /** Every other entry of the error's `extensions`, such as `retry_after` and `limit` of the daily limit. */
+  extensions?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -46,6 +62,15 @@ export class OrganiseYouError extends Error {
   readonly retryAfterSeconds?: number;
   /** The rate limit headers of the answer, when it carried them. */
   readonly rateLimit?: RateLimit;
+  /** Every error of a GraphQL answer, with its message, code and parameter. Empty for other calls. */
+  readonly graphqlErrors: readonly GraphQLErrorDetail[];
+  /**
+   * The `data` of a GraphQL answer that also held errors, when it had any. It holds records, so it is not printed
+   * when the error is logged or turned into JSON.
+   */
+  declare readonly data?: unknown;
+  /** The `extensions` of a GraphQL answer, such as `daily_limit` notices. Not printed either. */
+  declare readonly extensions?: Readonly<Record<string, unknown>>;
 
   constructor(init: OrganiseYouErrorInit) {
     super(init.message);
@@ -55,6 +80,13 @@ export class OrganiseYouError extends Error {
     this.fieldErrors = init.fieldErrors ?? {};
     if (init.retryAfterSeconds !== undefined) this.retryAfterSeconds = init.retryAfterSeconds;
     if (init.rateLimit !== undefined) this.rateLimit = init.rateLimit;
+    this.graphqlErrors = init.graphqlErrors ?? [];
+    // Not enumerable: an app that logs the error does not log the records with it
+    for (const key of ['data', 'extensions'] as const) {
+      if (init[key] !== undefined) {
+        Object.defineProperty(this, key, { value: init[key], enumerable: false });
+      }
+    }
   }
 }
 

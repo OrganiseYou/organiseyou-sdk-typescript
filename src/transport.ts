@@ -1,5 +1,6 @@
 import type { TransportConfig } from './config.js';
 import { OrganiseYouError, type RateLimit } from './error.js';
+import { graphqlError, readGraphQLErrors } from './graphql.js';
 
 /**
  * What `onRequest` receives after every request. It holds nothing else: never a header, a body or a query value
@@ -23,7 +24,7 @@ export interface SendOptions {
   body?: unknown;
   /** Use the API origin for platform OAuth routes. */
   atOrigin?: true;
-  /** Sent as `Authorization: Bearer`. Only `/rest/*` calls pass one. */
+  /** Sent as `Authorization: Bearer`. Only `/rest/*` and `/graphql` calls pass one. */
   accessToken?: string | undefined;
   /** Cancels the call. The returned promise then rejects with the signal's reason. */
   signal?: AbortSignal | undefined;
@@ -234,6 +235,17 @@ function errorFromAnswer(
       kind: 'http',
       message:
         text.trim() === '' ? generic : `${generic} The body is not in the server's error shape.`,
+      ...extras,
+    });
+  }
+
+  // A GraphQL answer: `{errors: [{message, extensions: {code, parameter}}], data?, extensions?}`
+  const graphqlErrors = readGraphQLErrors(body['errors']);
+  if (graphqlErrors !== undefined && graphqlErrors.length > 0) {
+    return graphqlError({
+      errors: graphqlErrors,
+      data: body['data'],
+      extensions: isObject(body['extensions']) ? body['extensions'] : undefined,
       ...extras,
     });
   }
