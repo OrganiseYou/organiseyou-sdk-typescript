@@ -125,5 +125,12 @@ This needs two things set up once, outside the repository:
   allowed.
 - On GitHub, an environment named `npm` with required reviewers.
 
+If the `Publish` step fails with `OIDC token exchange error - package not found` and `404 Not Found - PUT
+https://registry.npmjs.org/@organiseyou%2fsdk`, the trusted publisher on npmjs.com is missing or does not match. Nothing
+was published, so the version is still free. Fix the trusted publisher (the five values above, with "publish directly"
+allowed under Allowed actions: the workflow runs a plain `npm publish`, not `npm stage publish`), then re-run the failed
+run with `gh run rerun <run id>`; no new tag is needed. This happened for 1.1.0 and 1.2.0 (2026-12-13), until the
+trusted publisher was set up.
+
 Publishing by hand from your own computer still works (`npm run build`, `npm publish --dry-run`, `npm publish`), but
 such a version carries no provenance.
